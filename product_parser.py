@@ -531,6 +531,19 @@ def is_self_clearing_challenge(html: str) -> bool:
     scrubbed = _EXTENSION_TAG_RE.sub("", html)
     return any(m in scrubbed for m in SELF_CLEARING_CHALLENGE_MARKERS)
 
+def is_final_refusal(html: str) -> bool:
+    """Akamai's edge "Access Denied" page: final, it never reloads itself.
+
+    Measured 2026-12-11 on 2Captcha residential exits: 315-327 bytes, title
+    "Access Denied", a reference on errors.edgesuite.net, no script.
+    """
+    if not html or is_self_clearing_challenge(html):
+        return False
+    scrubbed = _EXTENSION_TAG_RE.sub("", html)
+    return ("Access Denied" in scrubbed and "errors.edgesuite.net" in scrubbed
+            and "<script" not in scrubbed.lower())
+
+
 WAF_ACTION_HEADER = "x-amzn-waf-action"
 
 # The Scraping Browser API's auto-solve extension injects its own hunter

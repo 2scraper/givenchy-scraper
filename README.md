@@ -28,6 +28,7 @@ python3 playwright_scraper.py --category makeup/lips --site-locale us
 ```
 [+] Saved 16 row(s) -> givenchy_products.json
 [+] Saved 16 row(s) -> givenchy_products.csv
+[+] Wrote attempt record -> givenchy_products.attempt.json (attempt_status=complete, data_updated=True)
 [+] Wrote run metadata -> givenchy_products.meta.json (status=complete)
 ```
 
@@ -63,6 +64,25 @@ The other two engines take the same flags:
 python3 selenium_scraper.py  --category makeup/lips --site-locale us
 python3 puppeteer_scraper.py --category makeup/lips --site-locale us
 ```
+
+Each needs its own requirements file (`requirements-selenium.txt`,
+`requirements-puppeteer.txt`), ideally in its own virtualenv. Two limits:
+
+- **Selenium cannot send credentials.** A proxy or `--cdp-endpoint` with a
+  username and password is refused as a usage error (exit 2). Use an
+  IP-whitelisted exit, a local forwarder in front of the proxy, or one of
+  the other engines.
+- **pyppeteer's own Chromium download is an old x86_64 build** that does
+  not start on an arm64 Mac. Point `--chromium-path` at an installed
+  Chrome or Chromium binary — for example the one `playwright install
+  chromium` downloaded, whose path this prints (in the Playwright
+  virtualenv):
+
+  ```bash
+  python3 -c "from playwright.sync_api import sync_playwright; p = sync_playwright().start(); print(p.chromium.executable_path); p.stop()"
+  ```
+
+  Without it the run stops at once with exit 5 and says so.
 
 ---
 
@@ -229,9 +249,11 @@ listing HTML to be read.
 
 ## Traps that look like bugs
 
-- **A category can legitimately return zero products.** `/es/…/sets/` and
-  `/it/…/sets/` are both served, both HTTP 200, and both list nothing
-  (measured 2026-09-17). The run reports exit 4, not a block.
+- **A category can legitimately return zero products.**
+  `/it/make-up/set-regalo/` is served, HTTP 200, and lists nothing
+  (measured 2026-12-11; `/es/maquillaje/sets-de-regalo/`, empty in
+  September, listed one product that day). The run reports exit 4, not a
+  block, and with `--allow-empty` its sidecar says `status: empty`.
 - **A CSV cell can start with an apostrophe the JSON does not have.** A
   string cell beginning with `=`, `+`, `-`, `@`, a tab or a line break would
   be run as a formula by a spreadsheet, so the CSV prefixes it with `'`;
@@ -316,14 +338,49 @@ A run that never loads its page exits **5** ("the content was never
 obtained"), not 4: exit 4 is kept for a page that was served and genuinely
 lists nothing. `<out>.attempt.json` names the `stop_reason` either way.
 
-What the paid 2Captcha products actually buy here: volume from many
-addresses (`--proxy`, `--proxy-file proxylist.txt`, `--proxy-sessions`), a
-specific country and its currency (`--site-locale` picks the storefront;
-the Scraping Browser endpoint's `country-` segment picks the exit), no local
-browser infrastructure (`--cdp-endpoint`, `scraper_api_client.py`), and a
-consistent device identity (`--fingerprint`). This repo does not implement a
-paid solve for the Akamai interstitial: that page carries no widget and no
-sitekey, so there is nothing to hand a solver.
+### Residential proxies: refused for local browsers; use the Scraping Browser API
+
+Re-measured on 2026-12-11, through 2Captcha residential exits in GB, US, DE
+and FR, against the same two pages (`/us/makeup/lips/` and a product page),
+each from one exit within the same minute:
+
+| Route | Listing | Product page |
+|---|---|---|
+| Direct, datacentre address (AWS; also the canary's GitHub runner) | ✅ 18 rows | ✅ |
+| Residential proxy, local browser, headless (the default) | ❌ "Access Denied" | ❌ |
+| Residential proxy, local browser, `--headful` | ✅ 24 rows | ❌ "Access Denied" |
+| Residential proxy, local browser, `--fingerprint` | ❌ | — |
+| Residential proxy, `curl` with a browser User-Agent | ❌ | — |
+| **Scraping Browser API** (`--cdp-endpoint`, exits from the same residential pool) | ✅ 18 rows | ✅ |
+
+The refusal is Akamai's 315-byte "Access Denied" page, and a product page
+first serves the self-clearing interstitial and then turns into it. So
+through a residential proxy the route that works is the **Scraping Browser
+API**, not a local browser behind the proxy: its exits come from the same
+pool, and the site served it both pages. A run refused through a proxy from
+a local browser exits 3 and prints that advice.
+
+```bash
+python3 tools/browser_profile_client.py accounts
+python3 tools/browser_profile_client.py connection --account-id ID --profile-id PID --write-env
+python3 playwright_scraper.py --mode product \
+    --url https://www.givenchybeauty.com/us/p/fantasque-P000170.html
+```
+
+`--write-env` stores the endpoint in `.env` as `GIVENCHY_CDP_ENDPOINT`;
+Playwright and pyppeteer pick it up (Selenium cannot send its credentials).
+One profile serves one connection at a time.
+
+What the paid 2Captcha products actually buy here, then: other addresses
+and countries through the **Scraping Browser API** (`--cdp-endpoint`; the
+endpoint's `country-` segment picks the exit, `--site-locale` the
+storefront), no local browser infrastructure (`--cdp-endpoint`,
+`scraper_api_client.py`), and a consistent device identity
+(`--fingerprint`). `--proxy`, `--proxy-file proxylist.txt` and
+`--proxy-sessions` remain, but on the day above they served only listings,
+and only with `--headful`. This repo does not implement a paid solve for
+the Akamai interstitial: that page carries no widget and no sitekey, so
+there is nothing to hand a solver.
 
 ---
 
@@ -373,15 +430,32 @@ a price difference that arrives together with a `price_source` difference is
 reported separately and ignored by `--fail-on-change`, because it describes
 our own two instruments rather than the shelf price.
 
+Both files must come from the same `--site-locale`: one locale is one
+currency, so `us` against `gb` would report every price as changed. Such a
+pair, like a partial run or a category run against a product run, is
+refused with exit 2 unless you pass `--force`.
+
 ## Tests
 
 ```bash
-python3 smoke_test.py      # or: pytest
+python3 smoke_test.py      # or: pip install pytest && pytest
 ```
 
 No pytest fixtures, no network, no engine library required — the suite runs
 green with none of the three installed and reports which groups it skipped.
 Its fixtures are real captures, trimmed and scrubbed.
+
+## Docker
+
+```bash
+docker build -t givenchy-scraper .
+docker run --rm --env-file .env -v "$PWD/out:/out" givenchy-scraper \
+    --category makeup/lips --site-locale us --out /out/lips
+```
+
+The image runs `playwright_scraper.py` with Playwright's Chromium. Mount a
+directory and point `--out` into it: without `-v` the files are written
+inside the container, and `--rm` deletes them with it.
 
 ## Guides
 

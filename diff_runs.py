@@ -202,7 +202,7 @@ def _check_comparable(args) -> bool:
             problems.append(
                 f"{label} ({path}) is a {mode!r} run, which this tool does "
                 f"not know how to diff.")
-        if status != "complete":
+        if status not in ("complete", "empty"):
             problems.append(
                 f"{label} ({path}) was a {status!r} run — stopped after "
                 f"{meta.get('pages_completed')} of {meta.get('pages_requested')} "
@@ -219,9 +219,12 @@ def _check_comparable(args) -> bool:
     print("[!] Refusing to diff these two runs:")
     for line in problems:
         print(f"      {line}")
-    print("    Re-run the incomplete side, or pass --force to compare "
-          "anyway (added/removed will include rows that were simply never "
-          "fetched).")
+    if any("stopped after" in line for line in problems):
+        print("    Re-run the incomplete side, or pass --force to compare "
+              "anyway (added/removed will include rows that were simply "
+              "never fetched).")
+    else:
+        print("    Pass --force to compare anyway.")
     return False
 
 
@@ -237,7 +240,7 @@ def parse_args():
                         "for a cron job that should only notify on a real diff.")
     p.add_argument("--force", action="store_true",
                    help="Diff even when a run's .meta.json says it was "
-                        "partial or failed, or the modes differ.")
+                        "partial or failed, or the modes or locales differ.")
     return p.parse_args()
 
 
@@ -252,6 +255,24 @@ def main() -> int:
     except (OSError, json.JSONDecodeError) as e:
         print(f"[!] Could not read one of the input files: {e}")
         return 2
+
+    if not args.force:
+        locales = {label: sorted({r.get("locale") for r in rows
+                                  if isinstance(r, dict) and r.get("locale")})
+                   for label, rows in (("--old", old), ("--new", new))}
+        if locales["--old"] and locales["--new"] and locales["--old"] != locales["--new"]:
+            # One locale is one currency. us against gb reported 12 "price
+            # changes" such as 32.0 USD -> 22.0 GBP, and --fail-on-change
+            # exited 1 on them (2026-12-11).
+            print("[!] Refusing to diff these two runs:")
+            print(f"      they are different storefronts (--old "
+                  f"{', '.join(locales['--old'])}, --new "
+                  f"{', '.join(locales['--new'])}). Prices are in different "
+                  f"currencies and the catalogues differ, so every price "
+                  f"would show as changed.")
+            print("    Diff two runs of the same --site-locale, or pass "
+                  "--force to compare anyway.")
+            return 2
 
     result = diff_rows(old, new)
     _print_summary(result)

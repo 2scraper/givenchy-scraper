@@ -233,7 +233,8 @@ def wait_out_self_clearing_challenge(content, sleep, url=None,
     navigation describes the interstitial, not the document now in the page,
     so re-classifying with that status would veto the content just obtained.
     """
-    from product_parser import detect_page_state, is_self_clearing_challenge
+    from product_parser import (detect_page_state, is_final_refusal,
+                                is_self_clearing_challenge)
     budget = CHALLENGE_SETTLE_MS if budget_ms is None else budget_ms
     poll = CHALLENGE_POLL_MS if poll_ms is None else poll_ms
     latest = content() or ""
@@ -259,11 +260,43 @@ def wait_out_self_clearing_challenge(content, sleep, url=None,
                 log("Challenge cleared after %.0fs (%d bytes)."
                     % (waited / 1000.0, len(fresh)))
             return fresh, True
+        if fresh and is_final_refusal(fresh):
+            # The challenge resolved into Akamai's "Access Denied": a final
+            # answer, not another stage. Waiting out the rest of the budget
+            # cost 30 s per exit on 2026-12-11 (a 327-byte refusal).
+            if log:
+                log("Challenge ended in a refusal after %.0fs (%d bytes) — "
+                    "not waiting any longer." % (waited / 1000.0, len(fresh)))
+            return fresh, False
     if log:
         log("Challenge did not clear within %.0fs (last document %d bytes) — "
             "reporting it rather than parsing it."
             % (budget / 1000.0, len(latest)))
     return latest, False
+
+
+def blocked_hint(args) -> Optional[str]:
+    """What to try after an exit 3 that went through a proxy from a LOCAL browser.
+
+    Measured 2026-12-11 on 2Captcha residential exits (GB, US, DE, FR): a
+    local headless browser got Akamai's "Access Denied" on listings, and
+    product pages were refused even with --headful, while the Scraping
+    Browser API -- whose exits come from the same residential pool -- served
+    both. A direct datacentre connection was served too. So the useful next
+    step after such a refusal is the Browser API, not another proxy.
+    """
+    if getattr(args, "cdp_endpoint", None):
+        return None
+    if not (getattr(args, "proxy", None) or getattr(args, "proxy_file", None)):
+        return None
+    return ("[i] The site refused this run through a proxy from a local "
+            "browser. On 2026-12-11 Akamai refused local browsers on 2Captcha "
+            "residential exits (listings headless, product pages even "
+            "--headful), while the Scraping Browser API on the same pool "
+            "served both. Use --cdp-endpoint: `python3 "
+            "tools/browser_profile_client.py connection --account-id ID "
+            "--profile-id PID --write-env` puts one in .env. See the README, "
+            "\"Blocks, and what the paid products buy\".")
 
 
 def classify(html: Optional[str], *, status: Optional[int] = None,
