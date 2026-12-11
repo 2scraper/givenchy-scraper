@@ -54,7 +54,7 @@ jobs:
       - name: Say which path this run is taking
         run: |
           if [ "$HAVE_CDP" = "true" ]; then
-            echo "::notice::Running through the Scraping Browser API (GIVENCHY_CDP_ENDPOINT is set) — the repo's documented default path. A block here is a real failure."
+            echo "::notice::Running through the Scraping Browser API (GIVENCHY_CDP_ENDPOINT is set) — the route the README documents for runs that need another address. A block here is a real failure."
           elif [ "$HAVE_PROXY" = "true" ]; then
             echo "::notice::Running through GIVENCHY_PROXY. A block here is a real failure."
           else

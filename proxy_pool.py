@@ -400,8 +400,8 @@ def from_args(args) -> Optional[ProxyPool]:
 
     if proxy_file:
         if single:
-            logger.warning("--proxy-file and --proxy both given; using the file "
-                           "and ignoring the single --proxy.")
+            logger.warning("--proxy-file given; using the file and ignoring "
+                           "the single exit from --proxy / GIVENCHY_PROXY.")
         proxies = load_proxy_file(proxy_file)
         logger.info("Loaded %d proxy exit(s) from %s, rotation: %s",
                     len(proxies), proxy_file, rotate)

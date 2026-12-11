@@ -4337,6 +4337,82 @@ def test_no_private_citations():
     return ok
 
 
+def test_readme_run_2026_12_11():
+    group("README run 2026-12-11: refusals, empty status, locale guard, engine limits")
+    import types
+    import output_writer as ow
+    import page_flow as pf
+    import product_parser as pp
+    ok = True
+
+    denied = ('<HTML><HEAD>\n<TITLE>Access Denied</TITLE>\n</HEAD><BODY>\n'
+              '<H1>Access Denied</H1>\nReference #18.1c847b5c\n<P>'
+              'https&#58;&#47;&#47;errors&#46;edgesuite&#46;net&#47;18 '
+              'https://errors.edgesuite.net/18.1c847b5c</BODY></HTML>')
+    ok &= check("an Akamai 'Access Denied' page is a final refusal",
+                pp.is_final_refusal(denied))
+    ok &= check("... and a page with a script is not",
+                not pp.is_final_refusal(denied.replace("</BODY>", "<script>x</script></BODY>")))
+
+    # A challenge that turns into the refusal stops the wait at once.
+    pages = iter(['<div class="sec-if-cpt-container">wait</div>', denied, denied])
+    slept = []
+    html, cleared = pf.wait_out_self_clearing_challenge(
+        lambda: next(pages), slept.append, budget_ms=30000, poll_ms=1000)
+    ok &= check("the challenge wait ends on the refusal, not after 30 s "
+                "(%d poll(s))" % len(slept), not cleared and len(slept) == 1)
+
+    a = types.SimpleNamespace
+    ok &= check("blocked_hint points a proxied local run at --cdp-endpoint",
+                "--cdp-endpoint" in (pf.blocked_hint(a(cdp_endpoint=None,
+                    proxy="http://h:1", proxy_file=None)) or ""))
+    ok &= check("... and says nothing over --cdp-endpoint or without a proxy",
+                pf.blocked_hint(a(cdp_endpoint="ws://x", proxy="http://h:1",
+                                  proxy_file=None)) is None
+                and pf.blocked_hint(a(cdp_endpoint=None, proxy=None,
+                                      proxy_file=None)) is None)
+
+    tmp = tempfile.mkdtemp()
+    try:
+        prefix = os.path.join(tmp, "empty")
+        rc = ow.finish_run([], prefix, "json", True, blocked=False,
+                           stop_reason="single_page_mode", pages_requested=1,
+                           pages_completed=1, start_url="u", final_url="u")
+        meta = json.load(open(prefix + ".meta.json"))
+        att = json.load(open(prefix + ".attempt.json"))
+        ok &= check("a served empty page with --allow-empty is status 'empty', exit 4",
+                    rc == 4 and meta["status"] == "empty"
+                    and att["attempt_status"] == "empty")
+        old, new = os.path.join(tmp, "us.json"), os.path.join(tmp, "gb.json")
+        json.dump([{"sku": "A", "price": 32.0, "currency": "USD", "locale": "us"}],
+                  open(old, "w"))
+        json.dump([{"sku": "A", "price": 22.0, "currency": "GBP", "locale": "gb"}],
+                  open(new, "w"))
+        run = lambda *extra: subprocess.run(
+            [sys.executable, os.path.join(REPO_ROOT, "diff_runs.py"),
+             "--old", old, "--new", new, *extra],
+            capture_output=True, text=True).returncode
+        ok &= check("diff_runs refuses two locales (exit 2) ...", run() == 2)
+        ok &= check("... unless --force", run("--force") == 0)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    sel = open(os.path.join(REPO_ROOT, "selenium_scraper.py"), encoding="utf-8").read()
+    ok &= check("selenium_scraper refuses a credentialled proxy as a usage error",
+                "which Selenium cannot send" in sel and "p.error(f\"the proxy in" in sel)
+    pup = open(os.path.join(REPO_ROOT, "puppeteer_scraper.py"), encoding="utf-8").read()
+    ok &= check("puppeteer_scraper navigates through _navigate (does not wait "
+                "for sub-frames that never load)",
+                "bridge.run(_navigate(page, url" in pup
+                and "page.goto(url, {\"waitUntil\"" not in pup.split("async def _navigate")[0])
+    ok &= check("puppeteer_scraper answers proxy auth via CDP Fetch, not "
+                "page.authenticate", "Fetch.authRequired" in pup
+                and "page.authenticate(" not in pup)
+    ok &= check("puppeteer_scraper disconnects from a remote browser",
+                "self.browser.disconnect()" in pup)
+    return ok
+
+
 def main() -> int:
     ok = True
     # Checks that could not run because an optional engine library is absent.
@@ -4391,6 +4467,7 @@ def main() -> int:
     ok &= test_secret_scan_scope()
     ok &= test_dockerfile_copies_what_it_runs()
     ok &= test_sample_output()
+    ok &= test_readme_run_2026_12_11()
 
     print()
     if _failures:

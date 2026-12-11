@@ -978,7 +978,8 @@ def scrape(args) -> int:
                       pages_requested=args.pages, pages_completed=len(ok_pages),
                       pages_failed=failed_pages, mode=args.mode,
                       source=site_host(final_url) or "givenchybeauty.com",
-                      start_url=args.url, final_url=final_url)
+                      start_url=args.url, final_url=final_url,
+                      hint=page_flow.blocked_hint(args))
 
 
 def _non_negative_float(value):

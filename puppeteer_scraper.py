@@ -38,7 +38,10 @@ import argparse
 import asyncio
 import concurrent.futures
 import logging
+import os
+import platform
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -139,8 +142,160 @@ class _AsyncBridge:
             raise TimeoutError(f"pyppeteer call did not return within {timeout}s")
 
     def close(self):
+        # pyppeteer leaves its websocket reader tasks pending; stopping the
+        # loop over them printed "Task was destroyed but it is pending!"
+        # tracebacks after every run over --cdp-endpoint (7 on 2026-12-11).
+        # Cancel and drain them on the loop's own thread first.
+        async def _drain():
+            tasks = [t for t in asyncio.all_tasks()
+                     if t is not asyncio.current_task()]
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await self.loop.shutdown_asyncgens()
+
+        try:
+            asyncio.run_coroutine_threadsafe(_drain(), self.loop).result(10)
+        except Exception as e:  # noqa: BLE001 - teardown must not raise
+            logger.debug("Ignoring error while draining the event loop: %s", e)
         self.loop.call_soon_threadsafe(self.loop.stop)
         self._thread.join(timeout=5)
+        if not self._thread.is_alive():
+            self.loop.close()
+
+
+async def _navigate(page, url: str, timeout_ms: int):
+    """`page.goto(url)` that returns once the MAIN document has been parsed.
+
+    pyppeteer's own wait requires the lifecycle event in EVERY frame. The
+    givenchybeauty.com listing carries two iframes that attach and never
+    load, so on 2026-12-11 `goto` never returned (three 60 s attempts, exit
+    5) although the page itself was parsed in about 1.8 s. Here the main
+    frame's navigation response is kept, and `document.readyState` of the
+    committed document decides; pyppeteer's wait still wins when it fires.
+    Returns the main document's response (its status is needed to tell a
+    404/410 from a block).
+    """
+    loop = asyncio.get_event_loop()
+    main_responses = []
+
+    def on_response(response):
+        try:
+            request = response.request
+            if request.isNavigationRequest() and request.frame is page.mainFrame:
+                main_responses.append(response)
+        except Exception:  # noqa: BLE001 - a listener must never raise
+            pass
+
+    page.on("response", on_response)
+    navigation = asyncio.ensure_future(
+        page.goto(url, {"waitUntil": "domcontentloaded", "timeout": timeout_ms}))
+    # A navigation abandoned below must not surface later as an
+    # "exception was never retrieved" warning.
+    navigation.add_done_callback(
+        lambda f: f.cancelled() or f.exception())
+    deadline = loop.time() + timeout_ms / 1000
+    try:
+        while True:
+            done, _ = await asyncio.wait({navigation}, timeout=0.5)
+            if done:
+                return navigation.result()
+            if main_responses and page.mainFrame.url == main_responses[-1].url:
+                try:
+                    state = await asyncio.wait_for(
+                        page.evaluate("document.readyState"), 5)
+                except Exception:  # noqa: BLE001 - document mid-replacement
+                    state = None
+                if state in ("interactive", "complete"):
+                    navigation.cancel()
+                    logger.debug("Main document of %s is %s; not waiting for "
+                                 "its sub-frames.", url, state)
+                    return main_responses[-1]
+            if loop.time() > deadline:
+                navigation.cancel()
+                raise TimeoutError(
+                    f"Navigation Timeout Exceeded: {timeout_ms} ms exceeded")
+    finally:
+        page.remove_listener("response", on_response)
+
+
+_NO_BUNDLED_CHROMIUM = (
+    "pyppeteer's own Chromium download is an old build that does not run "
+    "everywhere (it exits at once on an arm64 Mac); point --chromium-path at "
+    "an installed Chrome or Chromium, e.g. the one `playwright install "
+    "chromium` downloads.")
+
+
+def _is_x86_64_on_arm64_mac(exe: str) -> bool:
+    """True for an x86_64-only Mach-O on an arm64 Mac.
+
+    pyppeteer downloads such a build there. It answers `--version` under
+    Rosetta but closed at once when launched (2026-12-11), so `--version`
+    alone does not tell.
+    """
+    if sys.platform != "darwin" or platform.machine() != "arm64":
+        return False
+    try:
+        with open(exe, "rb") as f:
+            head = f.read(8)
+    except OSError:
+        return False
+    # 64-bit Mach-O, little-endian magic, then cputype CPU_TYPE_X86_64.
+    return head[:4] == b"\xcf\xfa\xed\xfe" and head[4:8] == b"\x07\x00\x00\x01"
+
+
+def _check_bundled_chromium() -> None:
+    """Run pyppeteer's downloaded Chromium with `--version` before launching it.
+
+    A launch of a build that cannot run fails only after 30 s, and pyppeteer
+    then leaves an atexit hook that prints a traceback at interpreter exit.
+    A Chromium not downloaded yet is left to `launch()`, which downloads it.
+    """
+    try:
+        from pyppeteer.chromium_downloader import chromium_executable
+        exe = str(chromium_executable())
+    except Exception:  # noqa: BLE001 - layout differs between pyppeteer versions
+        return
+    if not os.path.exists(exe):
+        return
+    if _is_x86_64_on_arm64_mac(exe):
+        ok = False
+    else:
+        try:
+            ok = subprocess.run([exe, "--version"], capture_output=True,
+                                timeout=20).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            ok = False
+    if not ok:
+        raise RemoteAPIError("the browser did not start (pyppeteer's own "
+                             f"Chromium at {exe} does not run here). "
+                             + _NO_BUNDLED_CHROMIUM)
+
+
+async def _answer_proxy_auth(page, user: str, password: str):
+    """Proxy credentials through CDP `Fetch.authRequired`.
+
+    `page.authenticate` rides on Network.setRequestInterception, which
+    Chrome 157+ removed, so with a current Chrome (--chromium-path) a
+    proxy's 407 went unanswered. The Fetch domain works on old and new.
+    """
+    client = page._client
+
+    def paused(event):
+        asyncio.ensure_future(client.send(
+            "Fetch.continueRequest", {"requestId": event["requestId"]}))
+
+    def auth(event):
+        asyncio.ensure_future(client.send("Fetch.continueWithAuth", {
+            "requestId": event["requestId"],
+            "authChallengeResponse": {"response": "ProvideCredentials",
+                                      "username": user,
+                                      "password": password}}))
+
+    client.on("Fetch.requestPaused", paused)
+    client.on("Fetch.authRequired", auth)
+    await client.send("Fetch.enable", {"handleAuthRequests": True,
+                                       "patterns": [{"urlPattern": "*"}]})
 
 
 @dataclass
@@ -242,15 +397,28 @@ class _Session:
             launch_options["executablePath"] = chromium_path
             logger.info("Launching the Chromium at %s instead of pyppeteer's "
                         "own download.", chromium_path)
-        self.browser = self.bridge.run(launch(**launch_options),
-                                       timeout=CONNECT_TIMEOUT * 2)
+        if not chromium_path:
+            _check_bundled_chromium()
+        try:
+            self.browser = self.bridge.run(launch(**launch_options),
+                                           timeout=CONNECT_TIMEOUT * 2)
+        except Exception as e:  # noqa: BLE001 - BrowserError, RuntimeError, ...
+            # On an arm64 Mac pyppeteer's own download (an x86_64 build)
+            # closed at once, and pyppeteer's cleanup then raised "This
+            # event loop is already running": a traceback and exit 1
+            # (2026-12-11). The page was never obtained -- exit 5, with
+            # the way out.
+            first = (str(e).strip().splitlines() or [type(e).__name__])[0]
+            raise RemoteAPIError(
+                f"the browser did not start ({type(e).__name__}: {first[:160]}). "
+                + ("Check --chromium-path." if chromium_path
+                   else _NO_BUNDLED_CHROMIUM)) from None
         self.page = self.bridge.run(self.browser.newPage())
         version = self.bridge.run(self.browser.version())
         self.bridge.run(self.page.setUserAgent(_chrome_ua(version)))
         self.bridge.run(self.page.setViewport({"width": 1600, "height": 1000}))
         if credentials:
-            self.bridge.run(self.page.authenticate(
-                {"username": credentials[0], "password": credentials[1]}))
+            self.bridge.run(_answer_proxy_auth(self.page, *credentials))
         if self.args.fingerprint:
             self._apply_fingerprint()
         return self
@@ -285,7 +453,10 @@ class _Session:
     def close(self):
         try:
             if self.remote:
+                # The remote browser is somebody else's: close our tab and
+                # disconnect, never close the browser itself.
                 self.bridge.run(self.page.close(), timeout=30)
+                self.bridge.run(self.browser.disconnect(), timeout=30)
             else:
                 self.bridge.run(self.browser.close(), timeout=30)
         except Exception as e:  # noqa: BLE001
@@ -441,8 +612,7 @@ def _fetch_one_page(session, args, pool, page_num: int, url: str) -> PageOutcome
                 # The response is kept for its HTTP status: a 404/410 is a
                 # wrong address, not a block, and the classifier can only
                 # tell that from the status or from the site's error page.
-                response = bridge.run(page.goto(url, {"waitUntil": "domcontentloaded",
-                                                      "timeout": 60000}))
+                response = bridge.run(_navigate(page, url, 60000))
                 resp_status = getattr(response, "status", None)
                 if not isinstance(resp_status, int):
                     resp_status = None
@@ -700,7 +870,8 @@ def scrape(args) -> int:
                       pages_requested=args.pages, pages_completed=len(ok_pages),
                       pages_failed=failed_pages, mode=args.mode,
                       source=site_host(final_url) or "givenchybeauty.com",
-                      start_url=args.url, final_url=final_url)
+                      start_url=args.url, final_url=final_url,
+                      hint=page_flow.blocked_hint(args))
 
 
 def _non_negative_float(value):

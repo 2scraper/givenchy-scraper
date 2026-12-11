@@ -8,6 +8,31 @@ from a bill or an empty output file.
 
 ## [Unreleased]
 
+## [1.2.0] — 2026-12-11
+
+> **Behaviour changes for existing users:**
+>
+> - `selenium_scraper.py` refuses a proxy with a username and password as a
+>   usage error (exit 2). It used to strip them, go out unauthenticated and
+>   report the proxy's empty answer as an empty category (exit 4).
+> - `diff_runs.py` refuses two runs from different locales (exit 2) unless
+>   `--force` is given.
+> - A served page that lists nothing, written with `--allow-empty`, is
+>   recorded as `status: empty` (it was `failed`).
+
+### Fixed
+
+- `puppeteer_scraper.py` read no page of this site: two iframes on it never load, and pyppeteer's navigation waited for every frame, so each page timed out after three 60 s attempts (exit 5). Navigation now returns once the main document is parsed.
+- `puppeteer_scraper.py`: pyppeteer's own Chromium download, which does not start on an arm64 Mac, ended in a traceback and exit 1 after 30 s; it is now detected before launch and reported (exit 5) with `--chromium-path` as the way out. Proxy credentials go through CDP `Fetch.authRequired`, which current Chrome still supports, and a remote browser is disconnected rather than closed, without asyncio tracebacks at exit.
+- A self-clearing challenge that turns into Akamai's "Access Denied" no longer waits out the rest of its 30 s budget.
+- `tools/browser_profile_client.py accounts` lists only the accounts, with proxy mode, country and profile count; the connection hint names this repo's output path.
+- The `--proxy-file` warning no longer claims `--proxy` was given when the exit came from `.env`.
+
+### Added
+
+- A run refused through a proxy from a local browser prints that the Scraping Browser API (`--cdp-endpoint`) is the route that worked through 2Captcha residential exits on 2026-12-11.
+- README: re-measured access routes (residential exits refuse local browsers; the Scraping Browser API on the same pool does not), Selenium and pyppeteer limits, Docker, `pytest` install.
+
 ### Changed
 
 - CI only: the offline-checks job runs on `ubuntu-24.04` instead of `ubuntu-latest`, which moved to Ubuntu 26.04, where `actions/setup-python` has no Python 3.9 build. 3.9 stays the supported floor.

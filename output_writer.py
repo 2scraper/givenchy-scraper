@@ -389,7 +389,8 @@ def finish_run(rows: Sequence[Any], out_prefix: str, fmt: str,
                start_url: str, final_url: str,
                pages_failed: Optional[List[int]] = None,
                mode: str = "category", source: str = SOURCE_DEFAULT,
-               extra: Optional[dict] = None) -> int:
+               extra: Optional[dict] = None,
+               hint: Optional[str] = None) -> int:
     """Write output + the run-metadata sidecar; return the exit code.
 
     Shared by all three browser engines so the status/exit-code mapping
@@ -420,9 +421,14 @@ def finish_run(rows: Sequence[Any], out_prefix: str, fmt: str,
     # So: meta.json answers "what is this data?", attempt.json answers "what
     # happened just now?". A pipeline that wants freshness reads
     # attempt.json and compares `data_updated`.
+    # A page that was served and lists nothing (exit 4) is an answer, not a
+    # failure: with --allow-empty it used to be recorded as "failed" with
+    # pages_failed=[] (2026-12-11).
+    outcome = ("complete" if (rows and complete) else
+               "partial" if rows else
+               "empty" if (complete and not blocked) else "failed")
     write_attempt_meta(out_prefix, {
-        "attempt_status": "complete" if (rows and complete) else (
-            "partial" if rows else "failed"),
+        "attempt_status": outcome,
         "stop_reason": stop_reason,
         "blocked": bool(blocked),
         "data_updated": bool(wrote_output),
@@ -438,8 +444,7 @@ def finish_run(rows: Sequence[Any], out_prefix: str, fmt: str,
     })
 
     if wrote_output:
-        status = "complete" if (rows and complete) else (
-            "partial" if rows else "failed")
+        status = outcome
         meta = run_meta(
             status=status, stop_reason=stop_reason,
             pages_requested=pages_requested, pages_completed=pages_completed,
@@ -464,6 +469,8 @@ def finish_run(rows: Sequence[Any], out_prefix: str, fmt: str,
         # and every such reason would fall through to "the catalogue is
         # empty".
         if blocked:
+            if hint:
+                print(hint)
             return EXIT_BLOCKED
         if not complete:
             print(f"[!] Nothing was gathered and the run did not finish "

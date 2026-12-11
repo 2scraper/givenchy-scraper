@@ -66,7 +66,7 @@ from product_parser import (parse_category, parse_product,
 from output_writer import dedupe_by_key, finish_run, RemoteAPIError, EXIT_REMOTE_API_ERROR
 import page_flow
 from proxy_pool import (from_args as proxy_pool_from_args, mask, ROTATE_MODES,
-                        ProxyError, split_credentials)
+                        ProxyError, split_credentials, load_proxy_file)
 import env_config
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
@@ -631,7 +631,8 @@ def scrape(args) -> int:
                       pages_requested=args.pages, pages_completed=len(ok_pages),
                       pages_failed=failed_pages, mode=args.mode,
                       source=site_host(final_url) or "givenchybeauty.com",
-                      start_url=args.url, final_url=final_url)
+                      start_url=args.url, final_url=final_url,
+                      hint=page_flow.blocked_hint(args))
 
 
 def _non_negative_float(value):
@@ -758,6 +759,29 @@ def parse_args():
     if args.mode not in PAGINATED_MODES and args.pages != 1:
         logger.warning("--pages %d is ignored in --mode %s.", args.pages, args.mode)
         args.pages = 1
+
+    # Selenium cannot answer a proxy's 407. Stripping the credentials and
+    # going on sent every request unauthenticated: the proxy answered an
+    # empty 39-byte document and the run reported an EMPTY CATEGORY, exit 4
+    # (2026-12-11). Refuse it as the usage error it is, before a browser
+    # starts. (With --cdp-endpoint the proxy is ignored anyway.)
+    if not args.cdp_endpoint:
+        exits = []
+        if args.proxy_file:
+            try:
+                exits = load_proxy_file(args.proxy_file)
+            except (OSError, ValueError):
+                exits = []  # the run itself reports an unreadable file
+        elif args.proxy:
+            exits = [args.proxy]
+        if any(split_credentials(e)[1] for e in exits):
+            source = ("--proxy-file " + args.proxy_file if args.proxy_file
+                      else "--proxy / GIVENCHY_PROXY")
+            p.error(f"the proxy in {source} needs a username and password, "
+                    f"which Selenium cannot send (it would go out "
+                    f"unauthenticated). Use playwright_scraper.py or "
+                    f"puppeteer_scraper.py, an IP-whitelisted exit, or a "
+                    f"local forwarder in front of the proxy.")
     return args
 
 
