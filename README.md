@@ -8,7 +8,7 @@
 [![engines](https://img.shields.io/badge/engines-Playwright%20%7C%20Selenium%20%7C%20pyppeteer%20%7C%20CDP%20%7C%20Scraper%20API-informational)](#what-it-reads)
 [![runs without an account](https://img.shields.io/badge/runs%20without%20an%20account-yes-brightgreen)](#blocks-and-what-the-paid-products-buy)
 
-**Givenchy Beauty scraper** — an open-source (MIT) Python tool that reads givenchybeauty.com category and product pages in its 11 storefront locales and writes one row per product — price, currency, shade, shade count, availability and discount — to JSON or CSV. On 2026-09-18 a local Chromium with no key and no proxy, and separately a bare GitHub Actions runner on a datacentre address, both read the `/us/makeup/lips/` listing complete with 16 rows priced. Use it for price monitoring across locales, or compare two runs with the included diff tool.
+**Givenchy Beauty scraper** — an open-source (MIT) Python tool that reads givenchybeauty.com category and product pages in its 11 storefront locales and writes one row per product — price, currency, shade, shade count, availability and discount — to JSON or CSV. It needs no key or account where the site serves your address: on 2026-12-27 a GitHub Actions runner read the `/us/makeup/lips/` listing complete, 18 rows, all priced, while a Hetzner server was refused in headless mode and served the same 18 rows with `--headful`. Use it for price monitoring across locales, or compare two runs with the included diff tool.
 
 Scrapes product data from **givenchybeauty.com** — a Salesforce B2C Commerce
 (Demandware) storefront — into one row per product, as JSON and CSV. Three
@@ -18,24 +18,177 @@ Part of the 2scraper family: the row schema's first nine columns are
 identical across every repo in it, so output from several of them merges
 without translation.
 
+---
+
+## Example output
+
+Two products from `sample_output.json`:
+
+```json
+[
+  {
+    "source": "givenchybeauty.com",
+    "scraped_at": "2026-09-18T11:13:26.782783+00:00",
+    "url": "https://www.givenchybeauty.com/us/p/le-rouge-satin-silk-lipstick-F20100269.html",
+    "sku": "P000476",
+    "title": "LE ROUGE SATIN SILK LIPSTICK",
+    "image_url": "https://www.givenchybeauty.com/dw/image/v2/BBZW_PRD/on/demandware.static/-/Sites-givenchy-beauty-master/default/dw80db15cd/images/P000476/P000476_1.png?sw=300&sh=375&sm=fit&strip=false",
+    "price": 50.0,
+    "currency": "USD",
+    "category": "makeup/lips",
+    "price_source": "tile-microdata",
+    "locale": "us",
+    "master_id": "F20100269",
+    "brand": "Givenchy beauty",
+    "subtitle": "The New Hydrating Long-Wear Lipstick",
+    "shade": "PINK-204",
+    "shade_count": 19,
+    "shades": [
+      "NUDE-1",
+      "NUDE-5",
+      "PINK-204"
+    ],
+    "size": null,
+    "availability": "InStock",
+    "original_price": null,
+    "discount_pct": null,
+    "badge": "New",
+    "page": 1,
+    "row_index": 0
+  },
+  {
+    "source": "givenchybeauty.com",
+    "scraped_at": "2026-09-18T11:13:26.797588+00:00",
+    "url": "https://www.givenchybeauty.com/us/p/le-rouge-interdit-intense-silk---limited-edition-F20100242.html",
+    "sku": "P000381",
+    "title": "LE ROUGE INTERDIT INTENSE SILK - LIMITED EDITION",
+    "image_url": "https://www.givenchybeauty.com/dw/image/v2/BBZW_PRD/on/demandware.static/-/Sites-givenchy-beauty-master/default/dw81ea6e7f/images/P000381/3274872487949_P000381_-COUTURE-CAPSULE-2025-LE-ROUGE-INTERDIT-INTENSE-SILK-33_d_0.png?sw=300&sh=375&sm=fit&strip=false",
+    "price": 53.0,
+    "currency": "USD",
+    "category": "makeup/lips",
+    "price_source": "tile-microdata",
+    "locale": "us",
+    "master_id": "F20100242",
+    "brand": "Givenchy beauty",
+    "subtitle": "Luminous Matte Lipstick in an Exclusive Couture Edition",
+    "shade": "RED-138",
+    "shade_count": 1,
+    "shades": [
+      "RED-138"
+    ],
+    "size": null,
+    "availability": "InStock",
+    "original_price": null,
+    "discount_pct": null,
+    "badge": "Limited Edition",
+    "page": 1,
+    "row_index": 12
+  }
+]
+```
+
+Full sample: [sample_output.json](sample_output.json) · 16 rows, 24 columns, collected 2026-09-18 (`--mode category`, `/us/makeup/lips/`), unedited. [sample_output.csv](sample_output.csv) is the same run. The columns are explained under [What a row looks like](#what-a-row-looks-like).
+
+## Requirements and access
+
+| | |
+|---|---|
+| Runtime | Python 3.9 or newer (the offline suite runs on 3.9 and 3.12 in CI); Playwright with its Chromium (primary); Selenium or pyppeteer as alternatives, ideally one engine per virtualenv; or no browser at all through 2Captcha's Scraper API |
+| Coverage | Category listings and product pages of givenchybeauty.com in 11 storefront locales; two of them (`int/en`, `ru`) show no prices. See [Coverage and limitations](#coverage-and-limitations) |
+| Required for the documented scenario | **No key, no account, no `.env`** — and an address the site serves. A GitHub runner was served on 2026-12-27; a Hetzner server was refused in headless mode and served listings with `--headful` |
+| Optional: 2Captcha Scraping Browser API | `--cdp-endpoint`: listings and product pages where a local browser is refused, and exits in other countries (Playwright and pyppeteer; Selenium cannot send its credentials). Measured 2026-12-11 |
+| Optional: Scraper API | `scraper_api_client.py`: no local browser. Needs `TWOCAPTCHA_KEY` |
+| Optional: a proxy | `--proxy` / `--proxy-file`: on 2026-12-11 residential exits served a local browser only listings, and only with `--headful` |
+| Optional: fingerprint | `--fingerprint`: a consistent device identity; it did not get a local browser past the refusal through a residential proxy |
+| Measured | 2026-12-27 at commit `06859dd`, a GitHub runner and a Hetzner server, Playwright, no credentials; every access route on 2026-12-11. See [Verification](#verification) |
+
+## Quick start
+
 ```bash
-pip install -r requirements.txt -r requirements-playwright.txt
-playwright install chromium
+git clone https://github.com/2scraper/givenchy-scraper
+cd givenchy-scraper
+python3 -m venv .venv
+./.venv/bin/pip install -r requirements.txt -r requirements-playwright.txt
+./.venv/bin/playwright install chromium
 
-python3 playwright_scraper.py --category makeup/lips --site-locale us
+./.venv/bin/python playwright_scraper.py --category makeup/lips --site-locale us
 ```
 
 ```
-[+] Saved 16 row(s) -> givenchy_products.json
-[+] Saved 16 row(s) -> givenchy_products.csv
+[+] Saved 18 row(s) -> givenchy_products.json
+[+] Saved 18 row(s) -> givenchy_products.csv
 [+] Wrote attempt record -> givenchy_products.attempt.json (attempt_status=complete, data_updated=True)
 [+] Wrote run metadata -> givenchy_products.meta.json (status=complete)
 ```
 
-`sample_output.json` and `sample_output.csv` in this repo are that run,
-unedited — `/us/makeup/lips/` on 2026-09-18.
+It writes these files to the current directory:
 
----
+* `givenchy_products.json` and `givenchy_products.csv` — one row per product;
+* `givenchy_products.meta.json` — `status`, `stop_reason` and the pages read;
+* `givenchy_products.attempt.json` — the last attempt, including a failed one.
+
+If the run does not end with exit 0:
+
+* **exit 3, blocked** — the site answered "Access Denied" to your address.
+  For a listing, add `--headful` (on a server, under `xvfb-run -a`); for a
+  product page, use the Scraping Browser API. See
+  [Some datacentre addresses are refused in headless mode](#some-datacentre-addresses-are-refused-in-headless-mode).
+* **exit 4, zero rows** — the page was served and lists nothing, which some
+  categories genuinely do.
+* **exit 5 or 6, not obtained or partial** — 5: the content was never
+  obtained (a timeout, a dead proxy, a category path that does not exist in
+  that locale); 6: rows were kept, but something is missing.
+
+The full table is under [Exit codes](#exit-codes). Setup, `.env` and exit
+codes for the whole family:
+[How to run the 2scraper scrapers](https://2captcha.com/h/how-to-run-2scraper-open-source-scrapers).
+
+## Coverage and limitations
+
+- **A listing is one page.** The site's own paging parameters are disallowed
+  by its `robots.txt`, so a run returns what the server rendered; `--pages`
+  above 1 is reported and ignored. For a whole locale, read its product
+  sitemap.
+- **`int/en` and `ru` have no prices**: `price` and `currency` are null there.
+- **Category paths differ between locales.** `makeup/lips` works in `us` and
+  `gb` and answers 410 in `fr/fr`.
+- **A listing names only the shades it draws**: `shade_count` can be 19 with
+  3 names in `shades`.
+- **No ratings or reviews columns**, and no 30-day lowest price: the listing
+  tiles carry no second struck price.
+- **A product page can be refused where a listing is served**: measured with
+  `--headful` on a Hetzner server (2026-12-27) and through a residential proxy
+  (2026-12-11).
+- **Selenium cannot send credentials** for a proxy or a `--cdp-endpoint`.
+
+Details: [Eleven locales](#eleven-locales-and-two-of-them-have-no-prices),
+[Pagination](#pagination-there-is-none-and-that-is-a-decision) and
+[Traps that look like bugs](#traps-that-look-like-bugs).
+
+## Examples
+
+- [Givenchy Beauty scraper on 2scraper.com](https://2scraper.com/scrapers/givenchy-scraper/) — what it collects, requirements and related scrapers on one page.
+- [How to run the 2scraper scrapers: setup, proxies, exit codes and access modes](https://2captcha.com/h/how-to-run-2scraper-open-source-scrapers) — installation, `.env`, `.meta.json` for the whole family.
+<!-- guide link when published -->
+
+Commands for other locales, product pages and the other engines are under
+[What it reads](#what-it-reads); a whole locale is under
+[Covering a whole locale](#covering-a-whole-locale).
+
+## Verification
+
+| Date, commit | Check | Conditions | Result |
+|---|---|---|---|
+| 2026-12-27, `06859dd` | Quick start install | a fresh virtualenv, Python 3.13, `requirements.txt` + `requirements-playwright.txt` (Playwright 1.66.1) | installs; every flag in the Quick start command is in `--help` |
+| 2026-12-27, `06859dd` | The Quick start listing on a GitHub runner | [canary](https://github.com/2scraper/givenchy-scraper/actions/runs/52146922825), headless, no key or proxy | **18 rows, 18 priced**, `status: complete` |
+| 2026-12-27, `06859dd` | Quick start, as written above, on a Hetzner server | headless, no key or proxy | **refused**: "Access Denied", exit 3, nothing written |
+| 2026-12-27, `06859dd` | The same with `--headful` under `xvfb-run` | the same Hetzner server | 18 rows, 18 priced in USD, `status: complete`, exit 0, twice; a product page was refused (exit 3) |
+| 2026-12-27, `06859dd` | Offline suite | `smoke_test.py` and `.github/ci_checks.py --all`, Playwright installed | passed |
+| 2026-12-11 | Access routes | a datacentre address, residential exits in GB, US, DE and FR, the Scraping Browser API | see [Residential proxies](#residential-proxies-refused-for-local-browsers-use-the-scraping-browser-api) |
+| 2026-10-19 to 2026-12-21 | [Canary](https://github.com/2scraper/givenchy-scraper/actions/workflows/canary.yml), weekly | a GitHub runner, the `us` lips listing | green on all 10 scheduled runs; 18 rows on the last |
+
+Selenium, pyppeteer, the Scraper API and the Scraping Browser API were not
+re-run on 2026-12-27.
 
 ## What it reads
 
@@ -84,8 +237,6 @@ Each needs its own requirements file (`requirements-selenium.txt`,
 
   Without it the run stops at once with exit 5 and says so.
 
----
-
 ## Eleven locales, and two of them have no prices
 
 The locale is a **path prefix**, not a hostname: one site serves all of them.
@@ -114,8 +265,6 @@ price container means no price and no currency.
 (re-measured 2026-10-14). The run reports that as `stop_reason: not_found`
 and exit 5 — not a block, and not an empty category. Take each locale's
 paths from its own `sitemap_1-category.xml`.
-
----
 
 ## Prices
 
@@ -151,8 +300,6 @@ price.
 There is no `lowest_price_30d` column: zero occurrences of a second struck
 price of any kind across those 317 tiles. Add it back with a measurement,
 not by analogy with a sibling repo.
-
----
 
 ## Pagination: there is none, and that is a decision
 
@@ -197,8 +344,6 @@ done < urls.txt
 `product_urls_from_sitemap()` filters robots-disallowed entries, which is not
 hypothetical: **93 of the 445 URLs in `ru`'s own category sitemap** are
 `search?cgid=…`, a pattern the site's robots.txt forbids.
-
----
 
 ## What a row looks like
 
@@ -245,8 +390,6 @@ swatches and says "+ 16 more colour available"; the count is 19, the list has
 the 3 names the page actually contains. The other sixteen are not in the
 listing HTML to be read.
 
----
-
 ## Traps that look like bugs
 
 - **A category can legitimately return zero products.**
@@ -277,8 +420,6 @@ listing HTML to be read.
 - **`brand` is "Givenchy beauty" on a tile and "Givenchy" on a product
   page.** The site writes it both ways; neither is normalised here, because
   normalising would hide that the two sources are different.
-
----
 
 ## Blocks, and what the paid products buy
 
@@ -315,7 +456,7 @@ behave differently:
 
 **The Scraping Browser API exit behaved differently, twice over.** First,
 through the Scraping Browser API on 2026-09-18, a product page came back as
-an Akamai `sec-cpt` behavioural interstitial — 4,383 bytes with the real
+a behavioural interstitial — 4,383 bytes with the real
 page nowhere in it. That page **clears itself**: it ships a script that
 reloads once its challenge completes. This repo waits it out (30s budget,
 polled once a second) and re-reads, which is what the page is asking for;
@@ -324,7 +465,7 @@ product row.
 
 The wait condition is "the site's own content hooks appeared", not "the
 challenge markers went away", because the interstitial resolved first into a
-**2,173-byte ThreatMetrix device-fingerprinting document** (326 bytes of it
+**2,173-byte device-fingerprinting document** (326 bytes of it
 once the auto-solve extension's own injected script tags are stripped) — no
 longer the challenge, and not the page either. A loop waiting for the markers to
 disappear stopped there and produced a row of nulls while reporting success.
@@ -353,7 +494,7 @@ each from one exit within the same minute:
 | Residential proxy, `curl` with a browser User-Agent | ❌ | — |
 | **Scraping Browser API** (`--cdp-endpoint`, exits from the same residential pool) | ✅ 18 rows | ✅ |
 
-The refusal is Akamai's 315-byte "Access Denied" page, and a product page
+The refusal is a 315-byte "Access Denied" page, and a product page
 first serves the self-clearing interstitial and then turns into it. So
 through a residential proxy the route that works is the **Scraping Browser
 API**, not a local browser behind the proxy: its exits come from the same
@@ -379,10 +520,30 @@ storefront), no local browser infrastructure (`--cdp-endpoint`,
 (`--fingerprint`). `--proxy`, `--proxy-file proxylist.txt` and
 `--proxy-sessions` remain, but on the day above they served only listings,
 and only with `--headful`. This repo does not implement a paid solve for
-the Akamai interstitial: that page carries no widget and no sitekey, so
-there is nothing to hand a solver.
+the interstitial: there is nothing on that page to hand a solver.
 
----
+### Some datacentre addresses are refused in headless mode
+
+Measured on 2026-12-27 at commit `06859dd`, Playwright 1.66.1, no key and no
+proxy, within a few minutes:
+
+| Address and mode | Listing | Product page |
+|---|---|---|
+| GitHub Actions runner, headless (the canary) | ✅ 18 rows | — |
+| Hetzner server, headless (the default) | ❌ "Access Denied", 4 of 4 (3 × `us`, 1 × `gb`) | ❌ 1 of 1 |
+| Hetzner server, `--headful` under `xvfb-run` | ✅ 18 rows, 2 of 2 | ❌ 1 of 1 |
+| Hetzner server, plain `curl` | HTTP 200, the full page | — |
+
+Same code and same browser, so the address and the mode decide it together.
+A refused run exits 3 and writes no rows. On a server without a display:
+
+```bash
+xvfb-run -a python3 playwright_scraper.py --headful \
+    --category makeup/lips --site-locale us
+```
+
+For product pages from such an address, use the Scraping Browser API route
+above.
 
 ## Configuration
 
@@ -399,8 +560,6 @@ GIVENCHY_URL=https://www.givenchybeauty.com/us/makeup/lips/
 A proxy list goes in **`proxylist.txt`**, one URL per line; `.gitignore`
 already refuses that name, and `--proxy-file proxylist.txt` reads it.
 
----
-
 ## Exit codes
 
 | code | meaning |
@@ -413,9 +572,9 @@ already refuses that name, and `--proxy-file proxylist.txt` reads it.
 | 5 | the content was never obtained: a load timeout, a dead or unauthenticated proxy, an address that does not exist (HTTP 404/410, `stop_reason: not_found`), or a 2Captcha product call failing |
 | 6 | partial |
 
-Every run writes `<out>.meta.json` beside its output with `status`,
-`stop_reason` and which pages failed **by number**. A failed run writes no
-sidecar and leaves the previous good output in place: a run that finds
+Every run that saves rows writes `<out>.meta.json` beside its output with
+`status`, `stop_reason` and which pages failed **by number**. A failed run
+writes no sidecar, records itself in `<out>.attempt.json`, and leaves the previous good output in place: a run that finds
 nothing writes nothing, unless you pass `--allow-empty`.
 
 ## Comparing two runs
@@ -457,9 +616,66 @@ The image runs `playwright_scraper.py` with Playwright's Chromium. Mount a
 directory and point `--out` into it: without `-v` the files are written
 inside the container, and `--rm` deletes them with it.
 
-## Guides
+## FAQ
 
-- [How to run the 2scraper scrapers: setup, proxies, exit codes and access modes](https://2captcha.com/h/how-to-run-2scraper-open-source-scrapers) — installation, `.env`, `.meta.json` for the whole family.
+### Does Givenchy Beauty have a public API?
+
+This repository does not use one. It reads the public category and product
+pages: prices come from the listing tile's own microdata and, on a product
+page, from its JSON-LD. See [Prices](#prices).
+
+### Is there a Givenchy Beauty scraper API?
+
+No hosted API: this is a command-line tool you run yourself, and one command
+writes the rows to JSON or CSV with a `.meta.json` file beside them that
+records whether the run completed. To run it on a schedule, put the
+[Quick start](#quick-start) command in cron or a CI job.
+
+### Do I need a key or a proxy?
+
+Not where the site serves your address: a GitHub runner got all 18 listing
+rows with neither on 2026-12-27. A Hetzner server the same day needed
+`--headful` for the listing and was refused a product page either way. The
+route measured to serve both kinds of page is the 2Captcha Scraping Browser
+API (2026-12-11), which is paid.
+
+### Is it legal to scrape givenchybeauty.com?
+
+This is not legal advice. Scraping public pages is permitted in many
+jurisdictions, but the site's terms of service, copyright in its texts and
+images, and data-protection law differ between countries. The tool reads
+public product pages, does not log in, and leaves out the paging parameters
+the site's `robots.txt` disallows; it is not affiliated with Givenchy. Keep
+the request rate low.
+
+### Why does Givenchy Beauty block headless browsers or datacenter IPs?
+
+It depends on the address and the browser mode together. On 2026-12-27 the
+same headless browser was served on a GitHub runner and got "Access Denied"
+on a Hetzner server, where a visible browser window (`--headful`) was served
+the listing. Residential proxies did not help a headless local browser when
+measured on 2026-12-11. See
+[Blocks, and what the paid products buy](#blocks-and-what-the-paid-products-buy).
+
+### How do I run the Givenchy Beauty scraper on a server?
+
+Try the [Quick start](#quick-start) command first. If it exits 3, run it
+under a virtual display: `xvfb-run -a python3 playwright_scraper.py --headful
+--category makeup/lips --site-locale us`. There is also a [Docker](#docker)
+image. Branch on the exit code and on `status` in the `.meta.json`.
+
+### What fields does the scraper return?
+
+24 columns: `sku` (the shade's own id), `master_id` (the product's), `title`,
+`subtitle`, `price`, `currency`, `original_price`, `discount_pct`, `shade`,
+`shade_count`, `shades`, `size`, `availability`, `badge`, `image_url`,
+`locale` and more. See [What a row looks like](#what-a-row-looks-like).
+
+### How often does it break when givenchybeauty.com changes?
+
+A weekly canary reads one listing from a GitHub runner; it was green on every
+scheduled run from 2026-10-19 to 2026-12-21, and again on 2026-12-27. It does
+not cover product pages or other addresses.
 
 ## Related scrapers
 
