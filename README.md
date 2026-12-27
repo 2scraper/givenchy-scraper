@@ -451,35 +451,12 @@ same connection through a real browser, and a datacentre runner — and none of
 them needed the paid path for this listing on this day. What that does NOT
 establish is behaviour at a sustained rate, which is a different experiment.
 
-### Some datacentre addresses are refused in headless mode
-
-Measured on 2026-12-27 at commit `06859dd`, Playwright 1.66.1, no key and no
-proxy, within a few minutes:
-
-| Address and mode | Listing | Product page |
-|---|---|---|
-| GitHub Actions runner, headless (the canary) | ✅ 18 rows | — |
-| Hetzner server, headless (the default) | ❌ "Access Denied", 4 of 4 (3 × `us`, 1 × `gb`) | ❌ 1 of 1 |
-| Hetzner server, `--headful` under `xvfb-run` | ✅ 18 rows, 2 of 2 | ❌ 1 of 1 |
-| Hetzner server, plain `curl` | HTTP 200, the full page | — |
-
-Same code and same browser, so the address and the mode decide it together.
-A refused run exits 3 and writes no rows. On a server without a display:
-
-```bash
-xvfb-run -a python3 playwright_scraper.py --headful \
-    --category makeup/lips --site-locale us
-```
-
-For product pages from such an address, use the Scraping Browser API route
-below.
-
 That is not a claim about the site in general, and a different exit did
 behave differently:
 
 **The Scraping Browser API exit behaved differently, twice over.** First,
 through the Scraping Browser API on 2026-09-18, a product page came back as
-an Akamai `sec-cpt` behavioural interstitial — 4,383 bytes with the real
+a behavioural interstitial — 4,383 bytes with the real
 page nowhere in it. That page **clears itself**: it ships a script that
 reloads once its challenge completes. This repo waits it out (30s budget,
 polled once a second) and re-reads, which is what the page is asking for;
@@ -488,7 +465,7 @@ product row.
 
 The wait condition is "the site's own content hooks appeared", not "the
 challenge markers went away", because the interstitial resolved first into a
-**2,173-byte ThreatMetrix device-fingerprinting document** (326 bytes of it
+**2,173-byte device-fingerprinting document** (326 bytes of it
 once the auto-solve extension's own injected script tags are stripped) — no
 longer the challenge, and not the page either. A loop waiting for the markers to
 disappear stopped there and produced a row of nulls while reporting success.
@@ -517,7 +494,7 @@ each from one exit within the same minute:
 | Residential proxy, `curl` with a browser User-Agent | ❌ | — |
 | **Scraping Browser API** (`--cdp-endpoint`, exits from the same residential pool) | ✅ 18 rows | ✅ |
 
-The refusal is Akamai's 315-byte "Access Denied" page, and a product page
+The refusal is a 315-byte "Access Denied" page, and a product page
 first serves the self-clearing interstitial and then turns into it. So
 through a residential proxy the route that works is the **Scraping Browser
 API**, not a local browser behind the proxy: its exits come from the same
@@ -543,8 +520,30 @@ storefront), no local browser infrastructure (`--cdp-endpoint`,
 (`--fingerprint`). `--proxy`, `--proxy-file proxylist.txt` and
 `--proxy-sessions` remain, but on the day above they served only listings,
 and only with `--headful`. This repo does not implement a paid solve for
-the Akamai interstitial: that page carries no widget and no sitekey, so
-there is nothing to hand a solver.
+the interstitial: there is nothing on that page to hand a solver.
+
+### Some datacentre addresses are refused in headless mode
+
+Measured on 2026-12-27 at commit `06859dd`, Playwright 1.66.1, no key and no
+proxy, within a few minutes:
+
+| Address and mode | Listing | Product page |
+|---|---|---|
+| GitHub Actions runner, headless (the canary) | ✅ 18 rows | — |
+| Hetzner server, headless (the default) | ❌ "Access Denied", 4 of 4 (3 × `us`, 1 × `gb`) | ❌ 1 of 1 |
+| Hetzner server, `--headful` under `xvfb-run` | ✅ 18 rows, 2 of 2 | ❌ 1 of 1 |
+| Hetzner server, plain `curl` | HTTP 200, the full page | — |
+
+Same code and same browser, so the address and the mode decide it together.
+A refused run exits 3 and writes no rows. On a server without a display:
+
+```bash
+xvfb-run -a python3 playwright_scraper.py --headful \
+    --category makeup/lips --site-locale us
+```
+
+For product pages from such an address, use the Scraping Browser API route
+above.
 
 ## Configuration
 
